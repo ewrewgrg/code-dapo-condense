@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.venv/
+.venv-*/
+*.egg-info/
+dist/
+build/
+.DS_Store
+.env
+*.log
+outputs/
+checkpoints/
+data/
+*.tar.gz
+*.safetensors
+*.parquet

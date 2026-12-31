@@ -1,0 +1,7 @@
+- name: code_debug_agent
+  _target_: code_dapo.verl_adapter.CodeDebugAgentLoop
+  task_files: ${oc.env:CODE_DAPO_TASK_FILES}
+  max_turns: 6
+  context_mode: ${oc.env:CODE_CONTEXT_MODE,condensed}
+  early_stop_penalty: ${oc.env:CODE_EARLY_STOP_PENALTY,-1.0}
+  timeout_sec: 3.0

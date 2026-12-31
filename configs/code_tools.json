@@ -1,0 +1,65 @@
+{
+  "tools": [
+    {
+      "class_name": "code_dapo.verl_adapter.CodeSandboxTool",
+      "config": {"type": "native"},
+      "tool_schema": {
+        "type": "function",
+        "function": {
+          "name": "run_public_tests",
+          "description": "Run your Python 3 solution against the public test cases and inspect stdout/stderr/Traceback.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "Complete self-contained Python 3 source code."
+              }
+            },
+            "required": ["code"]
+          }
+        }
+      }
+    },
+    {
+      "class_name": "code_dapo.verl_adapter.CodeSandboxTool",
+      "config": {"type": "native"},
+      "tool_schema": {
+        "type": "function",
+        "function": {
+          "name": "run_custom_test",
+          "description": "Run your Python 3 solution on a custom stdin input to verify edge cases.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "code": {"type": "string", "description": "Complete Python 3 source code."},
+              "stdin": {"type": "string", "description": "Custom standard input string."}
+            },
+            "required": ["code", "stdin"]
+          }
+        }
+      }
+    },
+    {
+      "class_name": "code_dapo.verl_adapter.CodeSandboxTool",
+      "config": {"type": "native"},
+      "tool_schema": {
+        "type": "function",
+        "function": {
+          "name": "submit_code",
+          "description": "Submit your final Python 3 solution for grading against all hidden unit tests and finish the episode.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "Final complete self-contained Python 3 source code."
+              }
+            },
+            "required": ["code"]
+          }
+        }
+      }
+    }
+  ]
+}

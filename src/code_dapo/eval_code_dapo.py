@@ -81,12 +81,16 @@ def run_single_episode(
     temperature: float = 0.0,
     attempt_idx: int = 0,
     mock: bool = False,
+    anti_loop: bool = False,
+    reward_mode: str = "outcome",
 ) -> dict[str, Any]:
     sess = CodeDebugSession(
         task,
         max_turns=max_turns,
         context_mode=context_mode,
         keep_recent=keep_recent,
+        anti_loop=anti_loop,
+        reward_mode=reward_mode,
     )
     transcript: list[dict[str, str]] = []
     last_code = ""
@@ -148,6 +152,8 @@ def summarize_episodes(episodes: list[dict[str, Any]]) -> dict[str, Any]:
 
     t1_failed = [e for e in episodes if e.get("turn1_public_passed") is False]
     recovered = [e for e in t1_failed if e.get("recovered_from_error")]
+    t1_fail_noop = [e for e in t1_failed if int(e.get("noop_edit_count", 0)) > 0]
+    t1_fail_exact_dup = [e for e in t1_failed if int(e.get("exact_dup_count", 0)) > 0]
     pub_passed = [e for e in episodes if e.get("submitted") and (e.get("hidden_passed") or e.get("public_hidden_overfit_gap"))]
     overfit = [e for e in episodes if e.get("public_hidden_overfit_gap")]
     cats = Counter(str(e.get("failure_category") or "unknown") for e in episodes)
@@ -160,6 +166,9 @@ def summarize_episodes(episodes: list[dict[str, Any]]) -> dict[str, Any]:
         "turn1_fail_count": len(t1_failed),
         "recovered_count": len(recovered),
         "turn1_to_k_recovery_rate_pct": round(100.0 * len(recovered) / max(len(t1_failed), 1), 2),
+        "turn1_fail_noop_edit_rate_pct": round(100.0 * len(t1_fail_noop) / max(len(t1_failed), 1), 2),
+        "turn1_fail_exact_dup_rate_pct": round(100.0 * len(t1_fail_exact_dup) / max(len(t1_failed), 1), 2),
+        "avg_noop_edits": round(sum(int(e.get("noop_edit_count", 0)) for e in episodes) / n, 2),
         "public_hidden_overfit_count": len(overfit),
         "public_hidden_overfit_gap_pct": round(100.0 * len(overfit) / max(len(pub_passed), 1), 2),
         "avg_turns": round(sum(e["num_turns"] for e in episodes) / n, 2),
@@ -184,6 +193,8 @@ def main() -> None:
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--mock", action="store_true")
+    ap.add_argument("--anti-loop", action="store_true")
+    ap.add_argument("--reward-mode", choices=["outcome", "anti_loop_progress"], default="outcome")
     args = ap.parse_args()
 
     tasks = [json.loads(l) for l in args.tasks.read_text(encoding="utf-8").splitlines() if l.strip()]
@@ -206,6 +217,8 @@ def main() -> None:
                 temperature=args.temperature,
                 attempt_idx=k,
                 mock=args.mock,
+                anti_loop=args.anti_loop,
+                reward_mode=args.reward_mode,
             )
             for t, k in jobs
         ]

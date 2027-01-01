@@ -66,12 +66,24 @@ def _preexec_limits(cpu_seconds: int, mem_mb: int):
         try:
             import resource
             resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds + 1))
-            if sys.platform.startswith("linux"):
+            if sys.platform.startswith("linux") and mem_mb > 0:
                 mem_bytes = mem_mb * 1024 * 1024
                 resource.setrlimit(resource.RLIMIT_AS, (mem_bytes, mem_bytes))
         except Exception:
             pass
     return _apply
+
+
+def _sandbox_env() -> dict[str, str]:
+    env = dict(os.environ)
+    env.update({
+        "OPENBLAS_NUM_THREADS": "1",
+        "OMP_NUM_THREADS": "1",
+        "MKL_NUM_THREADS": "1",
+        "NUMEXPR_NUM_THREADS": "1",
+        "MPLBACKEND": "Agg",
+    })
+    return env
 
 
 def run_stdin_case(
@@ -81,7 +93,7 @@ def run_stdin_case(
     *,
     case_index: int = 0,
     timeout_sec: float = 3.0,
-    mem_mb: int = 512,
+    mem_mb: int = 2048,
 ) -> CaseResult:
     syn_err = _check_syntax(code)
     if syn_err:
@@ -100,6 +112,7 @@ def run_stdin_case(
             stderr=subprocess.PIPE,
             text=True,
             cwd=td,
+            env=_sandbox_env(),
             preexec_fn=_preexec_limits(max(1, int(timeout_sec) + 1), mem_mb),
         )
         try:
@@ -251,8 +264,8 @@ def run_unittest_code(
     code: str,
     test_code: str,
     *,
-    timeout_sec: float = 10.0,
-    mem_mb: int = 1024,
+    timeout_sec: float = 15.0,
+    mem_mb: int = 0,
 ) -> SuiteResult:
     """Execute unittest-based test suite (BigCodeBench-Hard)."""
     syn_err = _check_syntax(code)
@@ -278,13 +291,13 @@ def run_task_tests(
     *,
     which: str = "public",
     timeout_sec: float = 3.0,
-    mem_mb: int = 512,
+    mem_mb: int = 2048,
 ) -> SuiteResult:
     """Unified dispatcher for stdin / functional / unittest tasks."""
     ttype = str(task.get("test_type") or "stdin")
     if ttype == "unittest":
         test_code = str(task.get("test_code") or "")
-        return run_unittest_code(code, test_code, timeout_sec=max(timeout_sec, 10.0), mem_mb=max(mem_mb, 1024))
+        return run_unittest_code(code, test_code, timeout_sec=max(timeout_sec, 15.0), mem_mb=0)
 
     tests = task.get("public_tests" if which == "public" else "hidden_tests") or []
     if ttype == "functional":

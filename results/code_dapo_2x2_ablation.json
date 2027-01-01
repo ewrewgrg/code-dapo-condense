@@ -96,6 +96,39 @@
       "no_submit_pct": 6.86,
       "avg_turns": 3.82,
       "context_chars_saved_pct": 0.0
+    },
+    {
+      "name": "Base 4B (Raw + Anti-Loop Prompt, Zero-Train)",
+      "algorithm": "none",
+      "context_mode": "raw",
+      "anti_loop": true,
+      "hidden_pass_count": 34,
+      "hidden_pass_rate_pct": 19.43,
+      "easy_pct": 65.12,
+      "medium_pct": 5.77,
+      "hard_pct": 3.75,
+      "turn1_to_k_recovery_pct": 1.90,
+      "public_hidden_overfit_gap_pct": 22.73,
+      "no_submit_pct": 52.57,
+      "avg_turns": 2.29,
+      "context_chars_saved_pct": 0.0
+    },
+    {
+      "name": "Code-GRPO (Raw + Anti-Loop Edit-Progress RL)",
+      "algorithm": "grpo_antiloop_progress",
+      "context_mode": "raw",
+      "anti_loop": true,
+      "val_curve": [-0.5595, -0.4895, -0.4200, -0.4780],
+      "hidden_pass_count": 41,
+      "hidden_pass_rate_pct": 23.43,
+      "easy_pct": 69.77,
+      "medium_pct": 13.46,
+      "hard_pct": 5.00,
+      "turn1_to_k_recovery_pct": 5.94,
+      "public_hidden_overfit_gap_pct": 22.64,
+      "no_submit_pct": 17.14,
+      "avg_turns": 3.33,
+      "context_chars_saved_pct": 0.0
     }
   ]
 }

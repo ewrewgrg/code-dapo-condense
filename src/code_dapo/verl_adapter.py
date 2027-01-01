@@ -160,6 +160,8 @@ class CodeDebugAgentLoop(ToolAgentLoop):
         self.max_turns = int(max_turns)
         self.context_mode = str(os.environ.get("CODE_CONTEXT_MODE", context_mode))
         self.early_stop_penalty = float(os.environ.get("CODE_EARLY_STOP_PENALTY", early_stop_penalty))
+        self.anti_loop = str(os.environ.get("CODE_ANTI_LOOP", "0")).lower() in ("1", "true", "yes")
+        self.reward_mode = str(os.environ.get("CODE_REWARD_MODE", "outcome"))
         self.timeout_sec = float(timeout_sec)
         self.tool_parser = CodeBlockToolParser(getattr(self, "tool_parser", None), getattr(self, "tokenizer", None))
 
@@ -178,6 +180,8 @@ class CodeDebugAgentLoop(ToolAgentLoop):
             context_mode=self.context_mode,
             early_stop_penalty=self.early_stop_penalty,
             timeout_sec=self.timeout_sec,
+            anti_loop=self.anti_loop,
+            reward_mode=self.reward_mode,
         )
         token = _CURRENT_SESSION.set(sess)
         try:
@@ -194,6 +198,8 @@ class CodeDebugAgentLoop(ToolAgentLoop):
                 "public_hidden_overfit_gap": sm["public_hidden_overfit_gap"],
                 "failure_category": sm["failure_category"],
                 "num_turns": sm["num_turns"],
+                "noop_edit_count": sm["noop_edit_count"],
+                "exact_dup_count": sm["exact_dup_count"],
                 "chars_saved_pct": sm["context_stats"]["chars_saved_pct"],
             }
             return output

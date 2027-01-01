@@ -162,6 +162,8 @@ class CodeDebugAgentLoop(ToolAgentLoop):
         self.early_stop_penalty = float(os.environ.get("CODE_EARLY_STOP_PENALTY", early_stop_penalty))
         self.anti_loop = str(os.environ.get("CODE_ANTI_LOOP", "0")).lower() in ("1", "true", "yes")
         self.reward_mode = str(os.environ.get("CODE_REWARD_MODE", "outcome"))
+        self.overlong_soft = str(os.environ.get("CODE_OVERLONG_SOFT_PENALTY", "0")).lower() in ("1", "true", "yes")
+        self.max_resp_len = int(os.environ.get("CODE_MAX_RESP_LEN", "14336"))
         self.timeout_sec = float(timeout_sec)
         self.tool_parser = CodeBlockToolParser(getattr(self, "tool_parser", None), getattr(self, "tokenizer", None))
 
@@ -186,8 +188,18 @@ class CodeDebugAgentLoop(ToolAgentLoop):
         token = _CURRENT_SESSION.set(sess)
         try:
             output = await super().run(sampling_params, **kwargs)
+            truncated_overlong = False
             if not sess.done:
-                sess.finish_without_submit()
+                resp_ids = getattr(output, "response_ids", None)
+                resp_len = len(resp_ids) if resp_ids is not None else 0
+                if self.overlong_soft and resp_len >= max(1024, self.max_resp_len - 64):
+                    truncated_overlong = True
+                    sess.done = True
+                    sess.failure_category = "overlong_truncated"
+                    # DeepCoder/DAPO soft overlong handling: avoid -1.0 death penalty on valid long thinking
+                    sess.final_reward = round(-0.15 + 0.20 * sess.max_public_pass_rate, 4)
+                else:
+                    sess.finish_without_submit()
             sm = sess.summary()
             output.reward_score = float(sm["final_reward"])
             output.extra_fields["code_dapo"] = {
@@ -200,6 +212,7 @@ class CodeDebugAgentLoop(ToolAgentLoop):
                 "num_turns": sm["num_turns"],
                 "noop_edit_count": sm["noop_edit_count"],
                 "exact_dup_count": sm["exact_dup_count"],
+                "truncated_overlong": truncated_overlong,
                 "chars_saved_pct": sm["context_stats"]["chars_saved_pct"],
             }
             return output

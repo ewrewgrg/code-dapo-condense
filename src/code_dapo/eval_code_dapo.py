@@ -44,7 +44,8 @@ def call_vllm(
     model: str,
     temperature: float = 0.0,
     max_tokens: int = 3072,
-    timeout: int = 120,
+    timeout: int = 180,
+    enable_thinking: bool = False,
 ) -> str:
     url = base_url.rstrip("/") + "/chat/completions"
     norm_msgs = [
@@ -57,7 +58,7 @@ def call_vllm(
         "temperature": temperature,
         "top_p": 0.95 if temperature > 0 else 1.0,
         "max_tokens": max_tokens,
-        "chat_template_kwargs": {"enable_thinking": False},
+        "chat_template_kwargs": {"enable_thinking": enable_thinking},
     }
     req = urllib.request.Request(
         url,
@@ -83,6 +84,9 @@ def run_single_episode(
     mock: bool = False,
     anti_loop: bool = False,
     reward_mode: str = "outcome",
+    enable_thinking: bool = False,
+    max_tokens: int = 3072,
+    adaptive_temp_on_reject: float = 0.0,
 ) -> dict[str, Any]:
     sess = CodeDebugSession(
         task,
@@ -94,14 +98,23 @@ def run_single_episode(
     )
     transcript: list[dict[str, str]] = []
     last_code = ""
+    last_rejected = False
 
     for turn in range(1, max_turns + 1):
         msgs, _ = sess.build_messages(SYSTEM_PROMPT)
         if mock:
             reply = "```python\nprint(0)\n```"
         else:
+            turn_temp = adaptive_temp_on_reject if (last_rejected and adaptive_temp_on_reject > 0) else temperature
             try:
-                reply = call_vllm(msgs, base_url=base_url, model=model, temperature=temperature)
+                reply = call_vllm(
+                    msgs,
+                    base_url=base_url,
+                    model=model,
+                    temperature=turn_temp,
+                    max_tokens=max_tokens,
+                    enable_thinking=enable_thinking,
+                )
             except Exception as exc:
                 transcript.append({"role": "error", "content": str(exc)})
                 break
@@ -120,7 +133,9 @@ def run_single_episode(
 
         # Run public tests first
         res = sess.step("run_public_tests", code=code)
-        transcript.append({"role": "tool", "content": res["observation"]})
+        obs = str(res["observation"])
+        last_rejected = "[NO-OP EDIT REJECTED]" in obs
+        transcript.append({"role": "tool", "content": obs})
 
         if sess.last_public_passed or turn == max_turns - 1:
             # Submit on public pass or last available turn
@@ -195,6 +210,9 @@ def main() -> None:
     ap.add_argument("--mock", action="store_true")
     ap.add_argument("--anti-loop", action="store_true")
     ap.add_argument("--reward-mode", choices=["outcome", "anti_loop_progress"], default="outcome")
+    ap.add_argument("--enable-thinking", action="store_true")
+    ap.add_argument("--max-tokens", type=int, default=3072)
+    ap.add_argument("--adaptive-temp-on-reject", type=float, default=0.0)
     args = ap.parse_args()
 
     tasks = [json.loads(l) for l in args.tasks.read_text(encoding="utf-8").splitlines() if l.strip()]
@@ -219,6 +237,9 @@ def main() -> None:
                 mock=args.mock,
                 anti_loop=args.anti_loop,
                 reward_mode=args.reward_mode,
+                enable_thinking=args.enable_thinking,
+                max_tokens=args.max_tokens,
+                adaptive_temp_on_reject=args.adaptive_temp_on_reject,
             )
             for t, k in jobs
         ]

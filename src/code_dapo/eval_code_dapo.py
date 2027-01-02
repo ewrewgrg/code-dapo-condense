@@ -37,6 +37,13 @@ You solve coding problems iteratively using execution feedback:
 - Do NOT hardcode public test cases; handle all general inputs and edge cases within time limits."""
 
 
+SYSTEM_PROMPT_BUDGET = (
+    SYSTEM_PROMPT
+    + "\n- Keep your reasoning concise and well-structured (target <= 3000 tokens per turn) "
+    "so you always finish outputting the complete ```python ... ``` code block within budget."
+)
+
+
 def call_vllm(
     messages: list[dict[str, str]],
     *,
@@ -87,6 +94,8 @@ def run_single_episode(
     enable_thinking: bool = False,
     max_tokens: int = 3072,
     adaptive_temp_on_reject: float = 0.0,
+    dual_mode: bool = False,
+    budget_prompt: bool = False,
 ) -> dict[str, Any]:
     sess = CodeDebugSession(
         task,
@@ -99,29 +108,43 @@ def run_single_episode(
     transcript: list[dict[str, str]] = []
     last_code = ""
     last_rejected = False
+    cur_thinking = bool(enable_thinking or dual_mode)
+    dual_mode_fallback_used = False
+    sys_prompt = SYSTEM_PROMPT_BUDGET if budget_prompt else SYSTEM_PROMPT
 
     for turn in range(1, max_turns + 1):
-        msgs, _ = sess.build_messages(SYSTEM_PROMPT)
+        msgs, _ = sess.build_messages(sys_prompt)
         if mock:
             reply = "```python\nprint(0)\n```"
         else:
             turn_temp = adaptive_temp_on_reject if (last_rejected and adaptive_temp_on_reject > 0) else temperature
+            turn_max_tok = max_tokens if cur_thinking else min(max_tokens, 3072)
             try:
                 reply = call_vllm(
                     msgs,
                     base_url=base_url,
                     model=model,
                     temperature=turn_temp,
-                    max_tokens=max_tokens,
-                    enable_thinking=enable_thinking,
+                    max_tokens=turn_max_tok,
+                    enable_thinking=cur_thinking,
                 )
             except Exception as exc:
                 transcript.append({"role": "error", "content": str(exc)})
                 break
 
-        transcript.append({"role": "assistant", "content": reply})
+        transcript.append({"role": "assistant", "content": reply, "thinking_mode": cur_thinking})
         code = extract_python_code(reply)
         if not code:
+            if dual_mode and cur_thinking and turn < max_turns:
+                # Dual-Mode Budget Fallback: Thinking hit token limit without code ->
+                # switch to fast Non-Thinking execution-feedback mode on next turn!
+                cur_thinking = False
+                dual_mode_fallback_used = True
+                transcript.append({
+                    "role": "tool",
+                    "content": "[Budget Fallback] Thinking exceeded budget without outputting code. Switching to direct coding mode: output your complete ```python ... ``` solution immediately.",
+                })
+                continue
             sess.finish_without_submit()
             break
         last_code = code
@@ -151,6 +174,7 @@ def run_single_episode(
     sm = sess.summary()
     sm["attempt_idx"] = attempt_idx
     sm["final_code"] = last_code
+    sm["dual_mode_fallback_used"] = dual_mode_fallback_used
     sm["transcript"] = transcript
     return sm
 
@@ -187,6 +211,8 @@ def summarize_episodes(episodes: list[dict[str, Any]]) -> dict[str, Any]:
         "public_hidden_overfit_count": len(overfit),
         "public_hidden_overfit_gap_pct": round(100.0 * len(overfit) / max(len(pub_passed), 1), 2),
         "avg_turns": round(sum(e["num_turns"] for e in episodes) / n, 2),
+        "dual_mode_fallback_count": sum(1 for e in episodes if e.get("dual_mode_fallback_used")),
+        "dual_mode_fallback_rate_pct": round(100.0 * sum(1 for e in episodes if e.get("dual_mode_fallback_used")) / n, 2),
         "avg_context_chars_saved_pct": mean([e["context_stats"]["chars_saved_pct"] for e in episodes]),
         "failure_counts": dict(cats),
         "failure_rates_pct": {k: round(100.0 * v / n, 2) for k, v in cats.items()},
@@ -213,6 +239,8 @@ def main() -> None:
     ap.add_argument("--enable-thinking", action="store_true")
     ap.add_argument("--max-tokens", type=int, default=3072)
     ap.add_argument("--adaptive-temp-on-reject", type=float, default=0.0)
+    ap.add_argument("--dual-mode", action="store_true")
+    ap.add_argument("--budget-prompt", action="store_true")
     args = ap.parse_args()
 
     tasks = [json.loads(l) for l in args.tasks.read_text(encoding="utf-8").splitlines() if l.strip()]
@@ -240,6 +268,8 @@ def main() -> None:
                 enable_thinking=args.enable_thinking,
                 max_tokens=args.max_tokens,
                 adaptive_temp_on_reject=args.adaptive_temp_on_reject,
+                dual_mode=args.dual_mode,
+                budget_prompt=args.budget_prompt,
             )
             for t, k in jobs
         ]

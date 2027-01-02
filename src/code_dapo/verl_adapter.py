@@ -164,6 +164,8 @@ class CodeDebugAgentLoop(ToolAgentLoop):
         self.reward_mode = str(os.environ.get("CODE_REWARD_MODE", "outcome"))
         self.overlong_soft = str(os.environ.get("CODE_OVERLONG_SOFT_PENALTY", "0")).lower() in ("1", "true", "yes")
         self.max_resp_len = int(os.environ.get("CODE_MAX_RESP_LEN", "14336"))
+        self.budget_target_tokens = int(os.environ.get("CODE_BUDGET_TARGET_TOKENS", "3500"))
+        self.budget_max_tokens = int(os.environ.get("CODE_BUDGET_MAX_TOKENS", "10000"))
         self.timeout_sec = float(timeout_sec)
         self.tool_parser = CodeBlockToolParser(getattr(self, "tool_parser", None), getattr(self, "tokenizer", None))
 
@@ -183,23 +185,33 @@ class CodeDebugAgentLoop(ToolAgentLoop):
             early_stop_penalty=self.early_stop_penalty,
             timeout_sec=self.timeout_sec,
             anti_loop=self.anti_loop,
-            reward_mode=self.reward_mode,
+            reward_mode=("anti_loop_progress" if self.reward_mode == "adaptive_budget" else self.reward_mode),
         )
         token = _CURRENT_SESSION.set(sess)
         try:
             output = await super().run(sampling_params, **kwargs)
+            resp_ids = getattr(output, "response_ids", None)
+            resp_len = len(resp_ids) if resp_ids is not None else 0
             truncated_overlong = False
             if not sess.done:
-                resp_ids = getattr(output, "response_ids", None)
-                resp_len = len(resp_ids) if resp_ids is not None else 0
-                if self.overlong_soft and resp_len >= max(1024, self.max_resp_len - 64):
+                if (self.overlong_soft or self.reward_mode == "adaptive_budget") and resp_len >= max(1024, self.max_resp_len - 64):
                     truncated_overlong = True
                     sess.done = True
                     sess.failure_category = "overlong_truncated"
-                    # DeepCoder/DAPO soft overlong handling: avoid -1.0 death penalty on valid long thinking
-                    sess.final_reward = round(-0.15 + 0.20 * sess.max_public_pass_rate, 4)
+                    if self.reward_mode == "adaptive_budget":
+                        # Stronger budget pressure than -0.15 so model learns to finish inside budget,
+                        # while still softer than -1.0 early-stop refusal.
+                        sess.final_reward = round(-0.50 + 0.20 * sess.max_public_pass_rate, 4)
+                    else:
+                        sess.final_reward = round(-0.15 + 0.20 * sess.max_public_pass_rate, 4)
                 else:
                     sess.finish_without_submit()
+            elif self.reward_mode == "adaptive_budget" and sess.hidden_result and sess.hidden_result.get("passed"):
+                # 2026 Adaptive Budget RL: reward concise correct reasoning within target budget
+                if resp_len > self.budget_target_tokens:
+                    span = max(1, self.budget_max_tokens - self.budget_target_tokens)
+                    frac = min(1.0, (resp_len - self.budget_target_tokens) / span)
+                    sess.final_reward = round(max(0.70, sess.final_reward - 0.30 * frac), 4)
             sm = sess.summary()
             output.reward_score = float(sm["final_reward"])
             output.extra_fields["code_dapo"] = {
